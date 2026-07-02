@@ -85,10 +85,17 @@ export async function upsertDocument(
   return { status: 'inserted', id }
 }
 
+// Engagement ranking weights (plan §5). Tuned against the eval set in M6.
+const W_DWELL = 0.25 // per log-minute of active reading time
+const W_REVISIT = 0.18 // per log-revisit
+const W_RECENCY = 0.20 // freshness nudge
+const RECENCY_HALFLIFE_DAYS = 30
+
 export function search(
   db: OoDb,
   query: string,
   filters: SearchFilters = {},
+  now = Date.now(),
 ): SearchResult[] {
   const ftsQuery = toFtsQuery(query)
   if (!ftsQuery) return []
@@ -107,24 +114,23 @@ export function search(
     where.push('d.visited_at <= $until')
     bind.$until = filters.until
   }
-  // Title weighted 5×, body 1× (plan §3). bm25() is ascending = best first.
-  const order = filters.sortByRecency
-    ? 'd.visited_at DESC'
-    : 'bm25(doc_fts, 5.0, 1.0)'
 
+  // Title weighted 5×, body 1× (plan §3). Pull a candidate pool ordered by bm25,
+  // then blend in engagement/recency in JS (keeps SQL portable — no ln() dep).
   const rows = db.selectObjects(
     `SELECT d.id, d.url, d.title, d.domain, d.visited_at AS visitedAt,
+            d.dwell_ms AS dwellMs, d.revisit_count AS revisits,
             snippet(doc_fts, 1, '⟦', '⟧', '…', 12) AS snippet,
             bm25(doc_fts, 5.0, 1.0) AS score
        FROM doc_fts
        JOIN documents d ON d.id = doc_fts.rowid
       WHERE ${where.join(' AND ')}
-      ORDER BY ${order}
-      LIMIT 50`,
+      ORDER BY ${filters.sortByRecency ? 'd.visited_at DESC' : 'bm25(doc_fts, 5.0, 1.0)'}
+      LIMIT ${filters.sortByRecency ? 50 : 150}`,
     bind,
   )
 
-  return rows.map((r) => ({
+  const results: SearchResult[] = rows.map((r) => ({
     id: Number(r.id),
     url: String(r.url),
     title: String(r.title ?? ''),
@@ -133,6 +139,44 @@ export function search(
     snippet: String(r.snippet ?? ''),
     score: Number(r.score),
   }))
+
+  if (filters.sortByRecency) return results
+
+  // Blend: bm25 is negative (more-negative = better). rel = -bm25 (larger = better);
+  // multiply by an engagement factor ≥ 1 so pages you actually read/return to rise.
+  const ranked = rows.map((r, i) => {
+    const rel = -Number(r.score)
+    const dwellMin = Number(r.dwellMs ?? 0) / 60_000
+    const revisits = Math.max(0, Number(r.revisits ?? 1) - 1)
+    const ageDays = Math.max(0, (now - Number(r.visitedAt)) / 86_400_000)
+    const recency = Math.exp(-ageDays / RECENCY_HALFLIFE_DAYS)
+    const factor =
+      1 +
+      W_DWELL * Math.log1p(dwellMin) +
+      W_REVISIT * Math.log1p(revisits) +
+      W_RECENCY * recency
+    return { result: results[i], blended: rel * factor }
+  })
+
+  ranked.sort((a, b) => b.blended - a.blended)
+  return ranked.slice(0, 50).map((x) => x.result)
+}
+
+export async function updateEngagement(
+  db: OoDb,
+  url: string,
+  dwellMs: number,
+  scrollFrac: number,
+): Promise<{ updated: boolean }> {
+  const urlHash = await sha256Hex(normalizeUrl(url))
+  db.exec({
+    sql: `UPDATE documents
+             SET dwell_ms = dwell_ms + $d,
+                 last_scroll_frac = MAX(last_scroll_frac, $f)
+           WHERE url_hash = $h`,
+    bind: { $d: Math.max(0, Math.round(dwellMs)), $f: scrollFrac, $h: urlHash },
+  })
+  return { updated: true }
 }
 
 export function stats(db: OoDb): DbStats {

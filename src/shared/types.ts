@@ -39,5 +39,7 @@ export interface UpsertResult {
 
 export interface DbStats {
   docs: number
-  bytes: number
+  bytes: number // total length of stored body text
+  usage?: number // actual origin storage used (OPFS), from StorageManager
+  quota?: number
 }

@@ -10,6 +10,7 @@ export interface Settings {
   allowlist: string[] // domains force-allowed past sensitive detection
   sensitiveCategories: Record<SensitiveCategory, boolean>
   redactEmails: boolean // also scrub email addresses (off by default)
+  retentionDays: number // delete docs older than this; 0 = keep forever
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -25,6 +26,7 @@ export const DEFAULT_SETTINGS: Settings = {
     adult: true,
   },
   redactEmails: false,
+  retentionDays: 30,
 }
 
 const KEY = 'settings'

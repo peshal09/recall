@@ -10,6 +10,7 @@ import {
   prune,
   search,
   stats,
+  updateEngagement,
   upsertDocument,
   wipe,
   type OoDb,
@@ -54,8 +55,24 @@ async function handle(request: DbRequest): Promise<DbResponse> {
       return { ok: true, result: await upsertDocument(db, request.doc) }
     case 'SEARCH':
       return { ok: true, result: search(db, request.query, request.filters) }
-    case 'STATS':
-      return { ok: true, result: stats(db) }
+    case 'UPDATE_ENGAGEMENT':
+      return {
+        ok: true,
+        result: await updateEngagement(db, request.url, request.dwellMs, request.scrollFrac),
+      }
+    case 'STATS': {
+      const base = stats(db)
+      let usage: number | undefined
+      let quota: number | undefined
+      try {
+        const est = await navigator.storage.estimate()
+        usage = est.usage
+        quota = est.quota
+      } catch {
+        /* StorageManager unavailable — text-bytes estimate still returned */
+      }
+      return { ok: true, result: { ...base, usage, quota } }
+    }
     case 'PRUNE':
       return { ok: true, result: prune(db, request.olderThanMs) }
     case 'WIPE':

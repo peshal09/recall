@@ -16,6 +16,7 @@ export type DbRequest =
   | { type: 'PING' }
   | { type: 'UPSERT_DOCUMENT'; doc: DocumentInput }
   | { type: 'SEARCH'; query: string; filters?: SearchFilters }
+  | { type: 'UPDATE_ENGAGEMENT'; url: string; dwellMs: number; scrollFrac: number }
   | { type: 'PRUNE'; olderThanMs: number }
   | { type: 'STATS' }
   | { type: 'WIPE' }
@@ -82,6 +83,15 @@ export async function sendDbRequest(request: DbRequest): Promise<DbResponse> {
 export async function sendIndexPage(page: DocumentInput): Promise<DbResponse> {
   const message: IndexPageMessage = { target: 'sw', kind: 'INDEX_PAGE', page }
   return (await chrome.runtime.sendMessage(message)) as DbResponse
+}
+
+/** Content-script helper: report accumulated dwell time + scroll depth. */
+export async function sendEngagement(
+  url: string,
+  dwellMs: number,
+  scrollFrac: number,
+): Promise<void> {
+  await sendDbRequest({ type: 'UPDATE_ENGAGEMENT', url, dwellMs, scrollFrac })
 }
 
 /** Content-script helper: tell the SW to reflect a status on the toolbar badge. */

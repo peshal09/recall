@@ -1,9 +1,26 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { domainOf } from '../../shared/url'
 import { isPausedNow } from '../../shared/gate'
 import { CATEGORIES } from '../../shared/sensitive-lists'
+import { sendDbRequest } from '../../shared/messages'
+import type { DbStats } from '../../shared/types'
 import type { SensitiveCategory, Settings } from '../../shared/settings'
 import { useSettings } from './useSettings'
+
+const RETENTION_OPTIONS = [
+  { days: 7, label: '7 days' },
+  { days: 30, label: '30 days' },
+  { days: 90, label: '90 days' },
+  { days: 365, label: '1 year' },
+  { days: 0, label: 'Keep forever' },
+]
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`
+}
 
 const CATEGORY_LABELS: Record<SensitiveCategory, string> = {
   banking: 'Banking & finance',
@@ -124,7 +141,67 @@ export function SettingsView({ onClose }: { onClose: () => void }) {
           storage.
         </p>
       </Section>
+
+      <StorageSection settings={settings} update={update} />
     </div>
+  )
+}
+
+function StorageSection({
+  settings,
+  update,
+}: {
+  settings: Settings
+  update: (patch: Partial<Settings>) => void
+}) {
+  const [stats, setStats] = useState<DbStats | null>(null)
+  const load = () =>
+    sendDbRequest({ type: 'STATS' }).then((r) => r.ok && setStats(r.result as DbStats))
+  useEffect(() => {
+    void load()
+  }, [])
+
+  const wipe = async () => {
+    if (!confirm('Delete everything Recall has indexed? This cannot be undone.')) return
+    await sendDbRequest({ type: 'WIPE' })
+    void load()
+  }
+
+  return (
+    <Section title="Storage">
+      <p style={S.note}>
+        {stats ? (
+          <>
+            <strong>{stats.docs.toLocaleString()}</strong> page
+            {stats.docs === 1 ? '' : 's'} · {formatBytes(stats.bytes)} of text
+            {stats.usage != null && <> · {formatBytes(stats.usage)} on disk</>}
+          </>
+        ) : (
+          'Loading…'
+        )}
+      </p>
+
+      <label style={S.toggle}>
+        Keep pages for
+        <select
+          value={settings.retentionDays}
+          onChange={(e) => update({ retentionDays: Number(e.target.value) })}
+          style={S.select}
+        >
+          {RETENTION_OPTIONS.map((o) => (
+            <option key={o.days} value={o.days}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <div style={S.btnRow}>
+        <button style={{ ...S.chip, color: '#b42318' }} onClick={wipe}>
+          Wipe all data
+        </button>
+      </div>
+    </Section>
   )
 }
 
@@ -200,6 +277,7 @@ const S: Record<string, React.CSSProperties> = {
   linkBtn: { fontSize: 12, color: 'var(--rc-accent)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 },
   note: { fontSize: 12, color: 'var(--rc-dim)', lineHeight: 1.4, margin: '4px 0' },
   smallInput: { flex: 1, padding: '6px 8px', fontSize: 13, border: '1px solid var(--rc-border)', borderRadius: 6 },
+  select: { padding: '4px 6px', fontSize: 13, border: '1px solid var(--rc-border)', borderRadius: 6 },
   domainList: { listStyle: 'none', margin: '6px 0 0', padding: 0 },
   domainItem: { display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '4px 0' },
 }

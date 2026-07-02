@@ -97,8 +97,35 @@ chrome.runtime.onMessage.addListener((msg: RuntimeMessage, sender, sendResponse)
   return true
 })
 
-// Keep the global (paused) badge in sync with settings.
-chrome.runtime.onInstalled.addListener(() => void refreshGlobalBadge())
-chrome.runtime.onStartup.addListener(() => void refreshGlobalBadge())
-void refreshGlobalBadge()
+// --- Retention: prune docs past the retention window on a schedule ---------
+const PRUNE_ALARM = 'recall-prune'
+const DAY_MS = 86_400_000
+
+async function runPrune(): Promise<void> {
+  const settings = await getSettings()
+  if (!settings.retentionDays || settings.retentionDays <= 0) return // keep forever
+  try {
+    await forwardToWorker({ type: 'PRUNE', olderThanMs: settings.retentionDays * DAY_MS })
+  } catch (err) {
+    console.debug('[recall] prune failed:', err)
+  }
+}
+
+function ensurePruneAlarm(): void {
+  chrome.alarms.create(PRUNE_ALARM, { periodInMinutes: 360 }) // every 6h
+}
+
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === PRUNE_ALARM) void runPrune()
+})
+
+// Startup wiring: badge + prune alarm, and an immediate prune pass.
+function init(): void {
+  ensurePruneAlarm()
+  void refreshGlobalBadge()
+  void runPrune()
+}
+chrome.runtime.onInstalled.addListener(init)
+chrome.runtime.onStartup.addListener(init)
+init()
 onSettingsChanged(() => void refreshGlobalBadge())

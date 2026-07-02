@@ -5,6 +5,7 @@ import {
   prune,
   search,
   stats,
+  updateEngagement,
   upsertDocument,
   wipe,
   type OoDb,
@@ -147,6 +148,34 @@ describe('M1 database engine', () => {
 
     // The redacted body is what search sees.
     expect(search(db, 'reach')).toHaveLength(1)
+  })
+
+  it('engagement lifts an equally-relevant page above one you bounced off', async () => {
+    // Identical body → identical bm25; only engagement differs.
+    const body = 'notes about the elusive quokka and quokka habitats'
+    await upsertDocument(db, doc({ url: 'https://a.com/bounced', body }))
+    await upsertDocument(db, doc({ url: 'https://b.com/read', body }))
+
+    // Tie without engagement.
+    expect(search(db, 'quokka').map((r) => r.url).sort()).toEqual([
+      'https://a.com/bounced',
+      'https://b.com/read',
+    ])
+
+    // 20 minutes of reading on b → it should rank first.
+    await updateEngagement(db, 'https://b.com/read', 20 * 60_000, 0.9)
+    expect(search(db, 'quokka')[0].url).toBe('https://b.com/read')
+  })
+
+  it('updateEngagement accumulates dwell and keeps the max scroll depth', async () => {
+    await upsertDocument(db, doc({ url: 'https://a.com/1', body: 'some readable content here' }))
+    await updateEngagement(db, 'https://a.com/1', 5_000, 0.4)
+    await updateEngagement(db, 'https://a.com/1', 7_000, 0.2) // lower scroll ignored
+    const row = db.selectObject('SELECT dwell_ms, last_scroll_frac FROM documents WHERE url=$u', {
+      $u: 'https://a.com/1',
+    })!
+    expect(Number(row.dwell_ms)).toBe(12_000)
+    expect(Number(row.last_scroll_frac)).toBeCloseTo(0.4)
   })
 
   it('wipe empties the database and the index', async () => {

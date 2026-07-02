@@ -4,6 +4,7 @@
 // re-checks the gate and redacts before any write.
 
 import { extractFromDocument } from './extract'
+import { trackEngagement } from './engagement'
 import { sendIndexPage, sendStatus } from '../shared/messages'
 import { getSettings } from '../shared/settings'
 import { shouldIndex } from '../shared/gate'
@@ -65,6 +66,8 @@ async function run(): Promise<void> {
     if (res.ok) {
       const r = res.result as { status: string }
       console.log(`[recall] ${r.status}: "${page.title}" (${page.wordCount} words)`)
+      // Start measuring how long/deep this page is actually read.
+      trackEngagement(url)
     } else {
       console.warn('[recall] index rejected:', res.error)
     }
