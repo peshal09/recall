@@ -7,7 +7,6 @@ import { extractFromDocument } from './extract'
 import { sendIndexPage, sendStatus } from '../shared/messages'
 import { getSettings } from '../shared/settings'
 import { shouldIndex } from '../shared/gate'
-import { redact } from '../shared/redact'
 import type { DocumentInput } from '../shared/types'
 
 /** Strongest, site-agnostic sensitivity signal: a login/checkout field. */
@@ -58,10 +57,8 @@ async function run(): Promise<void> {
     console.log('[recall] not indexed: below word threshold')
     return
   }
-
-  if (settings.redactEmails) {
-    page = { ...page, body: redact(page.body, { email: true }) }
-  }
+  // Email redaction (opt-in) is applied at the worker write choke point, together
+  // with the always-on card/SSN scrubbing — see service-worker + queries.
 
   try {
     const res = await sendIndexPage(page)

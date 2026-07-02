@@ -135,6 +135,20 @@ describe('M1 database engine', () => {
     expect(byRecency[0].url).toBe('https://b.com/2') // newest first
   })
 
+  it('always redacts cards/SSNs; redacts emails only when requested', async () => {
+    await upsertDocument(db, doc({ url: 'https://a.com/1', body: 'pay 4111 1111 1111 1111 or mail x@y.com' }))
+    const kept = String(db.selectValue("SELECT body FROM documents WHERE url='https://a.com/1'"))
+    expect(kept).not.toContain('4111') // card always scrubbed
+    expect(kept).toContain('x@y.com') // email kept by default
+
+    await upsertDocument(db, doc({ url: 'https://b.com/2', body: 'reach me at x@y.com', redactEmails: true }))
+    const scrubbed = String(db.selectValue("SELECT body FROM documents WHERE url='https://b.com/2'"))
+    expect(scrubbed).not.toContain('x@y.com') // email scrubbed when opted in
+
+    // The redacted body is what search sees.
+    expect(search(db, 'reach')).toHaveLength(1)
+  })
+
   it('wipe empties the database and the index', async () => {
     await upsertDocument(db, doc({ url: 'https://a.com', body: 'searchable content' }))
     expect(stats(db).docs).toBe(1)

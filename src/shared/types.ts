@@ -10,6 +10,7 @@ export interface DocumentInput {
   visitedAt?: number // epoch ms; defaults to now in the worker
   wordCount?: number
   source?: 'visit' | 'bookmark' | 'history'
+  redactEmails?: boolean // also scrub emails at the worker write choke point
 }
 
 /** Optional query refinements parsed from the UI (site:, date range, recency). */

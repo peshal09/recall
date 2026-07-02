@@ -73,7 +73,10 @@ chrome.runtime.onMessage.addListener((msg: RuntimeMessage, sender, sendResponse)
           sendResponse({ ok: true, result: { status: 'skipped', id: -1 } })
           return
         }
-        const response = await forwardToWorker({ type: 'UPSERT_DOCUMENT', doc: msg.page })
+        const response = await forwardToWorker({
+          type: 'UPSERT_DOCUMENT',
+          doc: { ...msg.page, redactEmails: settings.redactEmails },
+        })
         if (tabId != null) {
           chrome.action.setBadgeText({ tabId, text: '' })
           chrome.action.setTitle({ tabId, title: 'Recall — indexing' })

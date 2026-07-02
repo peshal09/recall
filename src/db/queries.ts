@@ -31,8 +31,9 @@ export async function upsertDocument(
   doc: DocumentInput,
 ): Promise<UpsertResult> {
   // Defense-in-depth: scrub card/SSN/long-digit patterns before anything is
-  // stored, even on allowed pages. Hash the redacted body so dedup stays stable.
-  const body = redact(doc.body ?? '')
+  // stored, even on allowed pages (emails too when the user opts in). Hash the
+  // redacted body so dedup stays stable.
+  const body = redact(doc.body ?? '', { email: doc.redactEmails === true })
   const [urlHash, contentHash] = await Promise.all([
     sha256Hex(normalizeUrl(doc.url)),
     sha256Hex(body),
