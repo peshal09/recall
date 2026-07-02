@@ -1,4 +1,4 @@
 import { createRoot } from 'react-dom/client'
-import { Popup } from './PopupApp'
+import { SearchApp } from './search/SearchApp'
 
-createRoot(document.getElementById('root')!).render(<Popup />)
+createRoot(document.getElementById('root')!).render(<SearchApp variant="popup" />)

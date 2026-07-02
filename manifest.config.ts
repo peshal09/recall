@@ -13,11 +13,14 @@ export default defineManifest({
     default_popup: 'src/ui/popup.html',
     default_title: 'Recall',
   },
+  side_panel: {
+    default_path: 'src/ui/sidepanel.html',
+  },
   background: {
     service_worker: 'src/background/service-worker.ts',
     type: 'module',
   },
-  permissions: ['storage', 'alarms', 'offscreen'],
+  permissions: ['storage', 'alarms', 'offscreen', 'sidePanel'],
   // The one broad ask: read page text locally to index it for search. Runs on
   // the top frame at idle; extraction + gating happen in the content script.
   content_scripts: [

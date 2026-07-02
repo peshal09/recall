@@ -4,6 +4,7 @@
 
 import { SCHEMA } from './schema'
 import { countWords, domainOf, normalizeUrl, sha256Hex } from '../shared/url'
+import { toFtsQuery } from '../shared/query'
 import type {
   DbStats,
   DocumentInput,
@@ -85,8 +86,11 @@ export function search(
   query: string,
   filters: SearchFilters = {},
 ): SearchResult[] {
+  const ftsQuery = toFtsQuery(query)
+  if (!ftsQuery) return []
+
   const where = ['doc_fts MATCH $q']
-  const bind: Record<string, unknown> = { $q: query }
+  const bind: Record<string, unknown> = { $q: ftsQuery }
   if (filters.site) {
     where.push('d.domain = $site')
     bind.$site = filters.site
