@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { sendDbRequest } from '../../shared/messages'
+import { domainOf } from '../../shared/url'
+import { isPausedNow } from '../../shared/gate'
 import type { DbStats } from '../../shared/types'
+import { useSettings } from '../settings/useSettings'
+import { SettingsView } from '../settings/SettingsView'
 import { useSearch } from './useSearch'
 import { ResultItem } from './ResultItem'
 import { SEED_DOCS } from './devSeed'
@@ -10,6 +14,7 @@ type Variant = 'panel' | 'popup'
 export function SearchApp({ variant }: { variant: Variant }) {
   const { query, setQuery, results, state, error } = useSearch()
   const [stats, setStats] = useState<DbStats | null>(null)
+  const [showSettings, setShowSettings] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   const refreshStats = useCallback(async () => {
@@ -18,9 +23,9 @@ export function SearchApp({ variant }: { variant: Variant }) {
   }, [])
 
   useEffect(() => {
-    inputRef.current?.focus()
+    if (!showSettings) inputRef.current?.focus()
     void refreshStats()
-  }, [refreshStats])
+  }, [refreshStats, showSettings])
 
   const openPanel = async () => {
     const win = await chrome.windows.getCurrent()
@@ -39,38 +44,97 @@ export function SearchApp({ variant }: { variant: Variant }) {
             </span>
           )}
         </div>
-        {variant === 'popup' && (
-          <button style={S.linkBtn} onClick={openPanel} title="Open side panel">
-            Open panel ↗
+        <div style={S.headerActions}>
+          {variant === 'popup' && (
+            <button style={S.linkBtn} onClick={openPanel} title="Open side panel">
+              Open panel ↗
+            </button>
+          )}
+          <button
+            style={S.icon}
+            onClick={() => setShowSettings((v) => !v)}
+            title="Settings"
+          >
+            ⚙
           </button>
-        )}
+        </div>
       </header>
 
-      <input
-        ref={inputRef}
-        style={S.input}
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        placeholder="Search everything you've read…"
-        autoFocus
-        spellCheck={false}
-      />
+      {showSettings ? (
+        <SettingsView onClose={() => setShowSettings(false)} />
+      ) : (
+        <>
+          {variant === 'popup' && <QuickBar />}
 
-      <Body
-        query={query}
-        state={state}
-        error={error}
-        count={results.length}
-        empty={stats?.docs === 0}
+          <input
+            ref={inputRef}
+            style={S.input}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search everything you've read…"
+            autoFocus
+            spellCheck={false}
+          />
+
+          <Body
+            query={query}
+            state={state}
+            error={error}
+            count={results.length}
+            empty={stats?.docs === 0}
+          >
+            <ul style={S.list}>
+              {results.map((r) => (
+                <ResultItem key={r.id} r={r} />
+              ))}
+            </ul>
+          </Body>
+
+          {variant === 'panel' && <DevPanel onChange={refreshStats} />}
+        </>
+      )}
+    </div>
+  )
+}
+
+// Popup quick actions: pause everything, or block the current site.
+function QuickBar() {
+  const { settings, update } = useSettings()
+  const [domain, setDomain] = useState('')
+
+  useEffect(() => {
+    chrome.tabs
+      .query({ active: true, currentWindow: true })
+      .then(([t]) => t?.url && setDomain(domainOf(t.url)))
+      .catch(() => {})
+  }, [])
+
+  if (!settings) return null
+  const paused = isPausedNow(settings, Date.now())
+  const blocked = !!domain && settings.blocklist.includes(domain)
+
+  return (
+    <div style={S.quickBar}>
+      <button
+        style={S.quickBtn}
+        onClick={() => update({ paused: !settings.paused, pausedUntil: 0 })}
       >
-        <ul style={S.list}>
-          {results.map((r) => (
-            <ResultItem key={r.id} r={r} />
-          ))}
-        </ul>
-      </Body>
-
-      {variant === 'panel' && <DevPanel onChange={refreshStats} />}
+        {paused ? '▶ Resume' : '⏸ Pause all'}
+      </button>
+      {domain && (
+        <button
+          style={S.quickBtn}
+          onClick={() =>
+            update({
+              blocklist: blocked
+                ? settings.blocklist.filter((d) => d !== domain)
+                : [...settings.blocklist, domain],
+            })
+          }
+        >
+          {blocked ? `Unblock ${domain}` : `Never index ${domain}`}
+        </button>
+      )}
     </div>
   )
 }
@@ -153,51 +217,28 @@ const S: Record<string, React.CSSProperties> = {
     boxSizing: 'border-box',
     minHeight: 200,
   },
-  header: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
+  header: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
   brand: { display: 'flex', alignItems: 'baseline', gap: 8 },
   logo: { fontSize: 17, fontWeight: 700, letterSpacing: -0.2 },
   count: { fontSize: 11, color: 'var(--rc-dim)' },
-  linkBtn: {
-    fontSize: 12,
-    color: 'var(--rc-accent)',
-    background: 'none',
-    border: 'none',
-    cursor: 'pointer',
-    padding: 0,
+  headerActions: { display: 'flex', gap: 10, alignItems: 'center' },
+  linkBtn: { fontSize: 12, color: 'var(--rc-accent)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 },
+  icon: { fontSize: 15, background: 'none', border: 'none', cursor: 'pointer', lineHeight: 1, padding: 0 },
+  quickBar: { display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap' },
+  quickBtn: {
+    fontSize: 11.5, padding: '5px 8px', border: '1px solid var(--rc-border)',
+    borderRadius: 6, background: 'var(--rc-chip)', cursor: 'pointer',
+    maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
   },
   input: {
-    width: '100%',
-    boxSizing: 'border-box',
-    padding: '10px 12px',
-    fontSize: 14,
-    border: '1px solid var(--rc-border)',
-    borderRadius: 8,
-    outline: 'none',
-    background: 'var(--rc-bg)',
-    color: 'var(--rc-text)',
+    width: '100%', boxSizing: 'border-box', padding: '10px 12px', fontSize: 14,
+    border: '1px solid var(--rc-border)', borderRadius: 8, outline: 'none',
+    background: 'var(--rc-bg)', color: 'var(--rc-text)',
   },
   list: { listStyle: 'none', margin: '8px 0 0', padding: 0 },
-  placeholder: {
-    padding: '28px 6px',
-    fontSize: 13,
-    color: 'var(--rc-dim)',
-    lineHeight: 1.5,
-    textAlign: 'center',
-  },
+  placeholder: { padding: '28px 6px', fontSize: 13, color: 'var(--rc-dim)', lineHeight: 1.5, textAlign: 'center' },
   dev: { marginTop: 14, borderTop: '1px solid var(--rc-border)', paddingTop: 8 },
   devSummary: { fontSize: 11, color: 'var(--rc-dim)', cursor: 'pointer' },
   devBody: { display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' },
-  devBtn: {
-    fontSize: 12,
-    padding: '5px 9px',
-    border: '1px solid var(--rc-border)',
-    borderRadius: 6,
-    background: 'var(--rc-chip)',
-    cursor: 'pointer',
-  },
+  devBtn: { fontSize: 12, padding: '5px 9px', border: '1px solid var(--rc-border)', borderRadius: 6, background: 'var(--rc-chip)', cursor: 'pointer' },
 }

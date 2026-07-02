@@ -1,40 +1,66 @@
-// Content script: runs at document_idle on every http/https page, extracts the
-// main article text with Readability, applies a cheap runtime gate, and submits
-// the page for indexing. Dedup/persistence happen downstream in the DB worker.
-//
-// SPA route changes and the full privacy gate arrive in M4; this is the
-// straightforward "index what actually loaded" path.
+// Content script: runs at document_idle on every http/https page. Applies the
+// shared privacy gate (with DOM signals), extracts main text with Readability,
+// and submits it for indexing. Re-runs on SPA route changes. The DB worker
+// re-checks the gate and redacts before any write.
 
 import { extractFromDocument } from './extract'
-import { sendIndexPage } from '../shared/messages'
+import { sendIndexPage, sendStatus } from '../shared/messages'
+import { getSettings } from '../shared/settings'
+import { shouldIndex } from '../shared/gate'
+import { redact } from '../shared/redact'
 import type { DocumentInput } from '../shared/types'
 
+/** Strongest, site-agnostic sensitivity signal: a login/checkout field. */
+function hasSensitiveField(): boolean {
+  return !!document.querySelector(
+    'input[type="password"], ' +
+      'input[autocomplete="current-password"], input[autocomplete="new-password"], ' +
+      'input[autocomplete="cc-number"], input[autocomplete~="cc-number"], ' +
+      'input[name*="cardnumber" i], input[name*="cardnum" i], input[name*="ccnumber" i]',
+  )
+}
+
 function shouldAttempt(): boolean {
-  // Top frame only — don't index iframes.
-  if (window.top !== window.self) return false
-  // http/https only (the manifest match already enforces this, but be safe).
+  if (window.top !== window.self) return false // top frame only
   if (location.protocol !== 'http:' && location.protocol !== 'https:') return false
-  // Never index incognito (structural; the SW re-checks via sender.tab).
-  if (chrome.extension?.inIncognitoContext) return false
+  if (chrome.extension?.inIncognitoContext) return false // never index incognito
   return true
 }
 
 async function run(): Promise<void> {
-  if (!shouldAttempt()) {
-    console.log('[recall] gate skip (frame/protocol/incognito)')
+  if (!shouldAttempt()) return
+
+  const url = location.href
+  const settings = await getSettings()
+  const decision = shouldIndex({ url, settings, hasPasswordField: hasSensitiveField() })
+
+  if (!decision.index) {
+    // Surface sensitive skips on the badge; pause is reflected globally by the SW.
+    if (
+      decision.reason === 'password-field' ||
+      decision.reason === 'sensitive-path' ||
+      decision.reason === 'sensitive-category'
+    ) {
+      void sendStatus('skipped-sensitive', decision.reason)
+    }
+    console.log('[recall] skip:', decision.reason)
     return
   }
 
   let page: DocumentInput | null = null
   try {
-    page = extractFromDocument(document, location.href)
+    page = extractFromDocument(document, url)
   } catch (err) {
     console.warn('[recall] extraction threw:', err)
     return
   }
   if (!page) {
-    console.log('[recall] not indexed: below 100-word threshold')
+    console.log('[recall] not indexed: below word threshold')
     return
+  }
+
+  if (settings.redactEmails) {
+    page = { ...page, body: redact(page.body, { email: true }) }
   }
 
   try {
@@ -50,5 +76,31 @@ async function run(): Promise<void> {
   }
 }
 
+// SPA route handling: many sites (YouTube, Twitter) navigate without a full load.
+// Patch the history API + popstate and re-run (debounced) when the URL changes.
+function installSpaHandler(): void {
+  let lastUrl = location.href
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const onRouteChange = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      if (location.href !== lastUrl) {
+        lastUrl = location.href
+        void run()
+      }
+    }, 900)
+  }
+  for (const method of ['pushState', 'replaceState'] as const) {
+    const original = history[method]
+    history[method] = function (this: History, ...args: unknown[]) {
+      const result = (original as (...a: unknown[]) => unknown).apply(this, args)
+      onRouteChange()
+      return result
+    } as History[typeof method]
+  }
+  window.addEventListener('popstate', onRouteChange)
+}
+
 console.log('[recall] content script loaded:', location.href)
+installSpaHandler()
 void run()

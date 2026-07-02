@@ -1,15 +1,16 @@
-// Service worker: pure router + offscreen lifecycle. Holds NO state and NO DB
-// handle — it can be killed at any moment (plan §2). Its only jobs: (re)create
-// the offscreen document on demand and forward DB requests to it.
+// Service worker: stateless router + offscreen lifecycle + toolbar badge. Holds
+// NO DB handle; can be killed anytime. Also re-checks the privacy gate before any
+// write (defense-in-depth alongside the content-script check).
 
 import type { DbRequest, DbResponse, RuntimeMessage } from '../shared/messages'
+import { getSettings, onSettingsChanged } from '../shared/settings'
+import { refreshGlobalBadge } from './badge'
+import { shouldIndex } from '../shared/gate'
 
 const OFFSCREEN_PATH = 'src/offscreen/offscreen.html'
-
 let creating: Promise<void> | null = null
 
 async function ensureOffscreen(): Promise<void> {
-  // Only one offscreen document may exist; guard creation.
   if (await chrome.offscreen.hasDocument()) return
   if (creating) {
     await creating
@@ -23,7 +24,6 @@ async function ensureOffscreen(): Promise<void> {
         'Hosts the SQLite (WASM/OPFS) worker that stores and searches page text locally.',
     })
     .catch((err) => {
-      // Racing another create() can reject with "already exists" — tolerate it.
       if (!String(err).includes('single offscreen')) throw err
     })
     .finally(() => {
@@ -32,29 +32,57 @@ async function ensureOffscreen(): Promise<void> {
   await creating
 }
 
+async function forwardToWorker(request: DbRequest): Promise<DbResponse> {
+  await ensureOffscreen()
+  return (await chrome.runtime.sendMessage({
+    target: 'offscreen',
+    request,
+  })) as DbResponse
+}
+
 chrome.runtime.onMessage.addListener((msg: RuntimeMessage, sender, sendResponse) => {
-  if (msg?.target !== 'sw') return // ignore offscreen-targeted traffic
+  if (msg?.target !== 'sw') return
+
+  // Badge status updates from the content script (sensitive-page skips).
+  if (msg.kind === 'STATUS') {
+    const tabId = sender.tab?.id
+    if (tabId != null && msg.state === 'skipped-sensitive') {
+      chrome.action.setBadgeText({ tabId, text: '🔒' })
+      chrome.action.setBadgeBackgroundColor({ tabId, color: '#6b7280' })
+      chrome.action.setTitle({ tabId, title: 'Recall — skipped (sensitive page)' })
+    }
+    sendResponse({ ok: true, result: null })
+    return true
+  }
 
   ;(async () => {
     try {
-      let request: DbRequest
       if (msg.kind === 'INDEX_PAGE') {
-        // Incognito is never indexed (structural gate; content script also checks).
+        const tabId = sender.tab?.id
         if (sender.tab?.incognito) {
-          sendResponse({ ok: true, result: { status: 'skipped', id: -1 } } satisfies DbResponse)
+          sendResponse({ ok: true, result: { status: 'skipped', id: -1 } })
           return
         }
-        request = { type: 'UPSERT_DOCUMENT', doc: msg.page }
-      } else {
-        request = msg.request
+        // Re-run the gate without DOM signals as a server-side backstop.
+        const settings = await getSettings()
+        const decision = shouldIndex({ url: msg.page.url, settings })
+        if (!decision.index) {
+          if (tabId != null && decision.reason.startsWith('sensitive')) {
+            chrome.action.setBadgeText({ tabId, text: '🔒' })
+          }
+          sendResponse({ ok: true, result: { status: 'skipped', id: -1 } })
+          return
+        }
+        const response = await forwardToWorker({ type: 'UPSERT_DOCUMENT', doc: msg.page })
+        if (tabId != null) {
+          chrome.action.setBadgeText({ tabId, text: '' })
+          chrome.action.setTitle({ tabId, title: 'Recall — indexing' })
+        }
+        sendResponse(response)
+        return
       }
 
-      await ensureOffscreen()
-      const response: DbResponse = await chrome.runtime.sendMessage({
-        target: 'offscreen',
-        request,
-      })
-      sendResponse(response)
+      sendResponse(await forwardToWorker(msg.request))
     } catch (err) {
       sendResponse({
         ok: false,
@@ -63,5 +91,11 @@ chrome.runtime.onMessage.addListener((msg: RuntimeMessage, sender, sendResponse)
     }
   })()
 
-  return true // async response
+  return true
 })
+
+// Keep the global (paused) badge in sync with settings.
+chrome.runtime.onInstalled.addListener(() => void refreshGlobalBadge())
+chrome.runtime.onStartup.addListener(() => void refreshGlobalBadge())
+void refreshGlobalBadge()
+onSettingsChanged(() => void refreshGlobalBadge())

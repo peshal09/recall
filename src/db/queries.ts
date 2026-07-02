@@ -5,6 +5,7 @@
 import { SCHEMA } from './schema'
 import { countWords, domainOf, normalizeUrl, sha256Hex } from '../shared/url'
 import { toFtsQuery } from '../shared/query'
+import { redact } from '../shared/redact'
 import type {
   DbStats,
   DocumentInput,
@@ -29,7 +30,9 @@ export async function upsertDocument(
   db: OoDb,
   doc: DocumentInput,
 ): Promise<UpsertResult> {
-  const body = doc.body ?? ''
+  // Defense-in-depth: scrub card/SSN/long-digit patterns before anything is
+  // stored, even on allowed pages. Hash the redacted body so dedup stays stable.
+  const body = redact(doc.body ?? '')
   const [urlHash, contentHash] = await Promise.all([
     sha256Hex(normalizeUrl(doc.url)),
     sha256Hex(body),

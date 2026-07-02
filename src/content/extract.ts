@@ -6,10 +6,8 @@
 import { Readability } from '@mozilla/readability'
 import { collapseWhitespace, capWords } from '../shared/text'
 import { countWords } from '../shared/url'
+import { MIN_WORDS, MAX_WORDS } from '../shared/constants'
 import type { DocumentInput } from '../shared/types'
-
-export const MIN_WORDS = 100 // skip nav pages, search results, empty/thin pages
-export const MAX_WORDS = 5000 // cap stored body to protect storage + index time
 
 export function extractFromDocument(
   doc: Document,

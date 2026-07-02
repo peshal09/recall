@@ -52,7 +52,15 @@ export interface IndexPageMessage {
   page: DocumentInput
 }
 
-export type RuntimeMessage = DbRoutedMessage | IndexPageMessage
+/** Content script → SW badge status update (e.g. a sensitive page was skipped). */
+export interface StatusMessage {
+  target: 'sw'
+  kind: 'STATUS'
+  state: 'skipped-sensitive'
+  reason?: string
+}
+
+export type RuntimeMessage = DbRoutedMessage | IndexPageMessage | StatusMessage
 
 /** offscreen ↔ dedicated worker envelope (correlated by id). */
 export interface WorkerRequest {
@@ -74,4 +82,12 @@ export async function sendDbRequest(request: DbRequest): Promise<DbResponse> {
 export async function sendIndexPage(page: DocumentInput): Promise<DbResponse> {
   const message: IndexPageMessage = { target: 'sw', kind: 'INDEX_PAGE', page }
   return (await chrome.runtime.sendMessage(message)) as DbResponse
+}
+
+/** Content-script helper: tell the SW to reflect a status on the toolbar badge. */
+export async function sendStatus(
+  state: StatusMessage['state'],
+  reason?: string,
+): Promise<void> {
+  await chrome.runtime.sendMessage({ target: 'sw', kind: 'STATUS', state, reason })
 }

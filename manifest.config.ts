@@ -20,7 +20,7 @@ export default defineManifest({
     service_worker: 'src/background/service-worker.ts',
     type: 'module',
   },
-  permissions: ['storage', 'alarms', 'offscreen', 'sidePanel'],
+  permissions: ['storage', 'alarms', 'offscreen', 'sidePanel', 'activeTab'],
   // The one broad ask: read page text locally to index it for search. Runs on
   // the top frame at idle; extraction + gating happen in the content script.
   content_scripts: [
