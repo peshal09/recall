@@ -18,6 +18,16 @@ export default defineManifest({
     type: 'module',
   },
   permissions: ['storage', 'alarms', 'offscreen'],
+  // The one broad ask: read page text locally to index it for search. Runs on
+  // the top frame at idle; extraction + gating happen in the content script.
+  content_scripts: [
+    {
+      matches: ['http://*/*', 'https://*/*'],
+      js: ['src/content/extract.content.ts'],
+      run_at: 'document_idle',
+      all_frames: false,
+    },
+  ],
   // MV3's default CSP forbids WASM compilation; sqlite-wasm needs this.
   content_security_policy: {
     extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",

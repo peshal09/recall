@@ -2,7 +2,7 @@
 // handle — it can be killed at any moment (plan §2). Its only jobs: (re)create
 // the offscreen document on demand and forward DB requests to it.
 
-import type { DbResponse, RuntimeMessage } from '../shared/messages'
+import type { DbRequest, DbResponse, RuntimeMessage } from '../shared/messages'
 
 const OFFSCREEN_PATH = 'src/offscreen/offscreen.html'
 
@@ -32,15 +32,27 @@ async function ensureOffscreen(): Promise<void> {
   await creating
 }
 
-chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg: RuntimeMessage, sender, sendResponse) => {
   if (msg?.target !== 'sw') return // ignore offscreen-targeted traffic
 
   ;(async () => {
     try {
+      let request: DbRequest
+      if (msg.kind === 'INDEX_PAGE') {
+        // Incognito is never indexed (structural gate; content script also checks).
+        if (sender.tab?.incognito) {
+          sendResponse({ ok: true, result: { status: 'skipped', id: -1 } } satisfies DbResponse)
+          return
+        }
+        request = { type: 'UPSERT_DOCUMENT', doc: msg.page }
+      } else {
+        request = msg.request
+      }
+
       await ensureOffscreen()
       const response: DbResponse = await chrome.runtime.sendMessage({
         target: 'offscreen',
-        request: msg.request,
+        request,
       })
       sendResponse(response)
     } catch (err) {

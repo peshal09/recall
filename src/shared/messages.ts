@@ -37,10 +37,22 @@ export type DbResponse =
  *  messages. */
 export type Target = 'sw' | 'offscreen'
 
-export interface RuntimeMessage {
+/** DB request routed to the service worker (from UI) or offscreen doc. */
+export interface DbRoutedMessage {
   target: Target
+  kind?: 'DB'
   request: DbRequest
 }
+
+/** A page to index, sent by the content script to the service worker. The SW
+ *  applies the incognito gate, then forwards it as an UPSERT_DOCUMENT. */
+export interface IndexPageMessage {
+  target: 'sw'
+  kind: 'INDEX_PAGE'
+  page: DocumentInput
+}
+
+export type RuntimeMessage = DbRoutedMessage | IndexPageMessage
 
 /** offscreen ↔ dedicated worker envelope (correlated by id). */
 export interface WorkerRequest {
@@ -54,6 +66,12 @@ export interface WorkerResponse {
 
 /** UI helper: fire a DB request at the service worker and await the response. */
 export async function sendDbRequest(request: DbRequest): Promise<DbResponse> {
-  const message: RuntimeMessage = { target: 'sw', request }
+  const message: DbRoutedMessage = { target: 'sw', kind: 'DB', request }
+  return (await chrome.runtime.sendMessage(message)) as DbResponse
+}
+
+/** Content-script helper: submit an extracted page for indexing. */
+export async function sendIndexPage(page: DocumentInput): Promise<DbResponse> {
+  const message: IndexPageMessage = { target: 'sw', kind: 'INDEX_PAGE', page }
   return (await chrome.runtime.sendMessage(message)) as DbResponse
 }
