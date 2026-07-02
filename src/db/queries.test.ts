@@ -1,0 +1,145 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import sqlite3InitModule from '@sqlite.org/sqlite-wasm'
+import {
+  createSchema,
+  prune,
+  search,
+  stats,
+  upsertDocument,
+  wipe,
+  type OoDb,
+} from './queries'
+import type { DocumentInput } from '../shared/types'
+
+// Exercises the REAL SQLite/FTS5 engine (wasm) against an in-memory DB in Node.
+// OPFS is browser-only, but the SQL — schema, triggers, bm25, snippet, dedup —
+// is identical, so this is a faithful test of M1's database behavior.
+
+let sqlite3: any
+async function freshDb(): Promise<OoDb> {
+  if (!sqlite3) sqlite3 = await sqlite3InitModule()
+  const db = new sqlite3.oo1.DB(':memory:') as OoDb
+  createSchema(db)
+  return db
+}
+
+const DAY = 86_400_000
+
+function doc(over: Partial<DocumentInput>): DocumentInput {
+  return {
+    url: 'https://example.com/x',
+    title: 'title',
+    body: 'body text',
+    visitedAt: 1_700_000_000_000,
+    ...over,
+  }
+}
+
+describe('M1 database engine', () => {
+  let db: OoDb
+  beforeEach(async () => {
+    db = await freshDb()
+  })
+
+  it('inserts and retrieves via FTS5 bm25 search', async () => {
+    await upsertDocument(db, doc({ url: 'https://a.com/1', title: 'SQLite FTS5', body: 'bm25 ranking and snippets' }))
+    await upsertDocument(db, doc({ url: 'https://b.com/2', title: 'OPFS storage', body: 'origin private file system' }))
+    await upsertDocument(db, doc({ url: 'https://c.com/3', title: 'Readability', body: 'extract article text' }))
+
+    const hits = search(db, 'bm25')
+    expect(hits).toHaveLength(1)
+    expect(hits[0].url).toBe('https://a.com/1')
+    expect(stats(db).docs).toBe(3)
+  })
+
+  it('ranks the more relevant document first', async () => {
+    await upsertDocument(db, doc({ url: 'https://a.com/1', title: 'unrelated', body: 'the wombat is mentioned once here' }))
+    await upsertDocument(db, doc({ url: 'https://b.com/2', title: 'unrelated', body: 'wombat wombat wombat everywhere a wombat' }))
+
+    const hits = search(db, 'wombat')
+    expect(hits).toHaveLength(2)
+    expect(hits[0].url).toBe('https://b.com/2') // denser match ranks first
+    expect(hits[0].score).toBeLessThan(hits[1].score) // bm25: lower = better
+  })
+
+  it('weights a title match above a body-only match', async () => {
+    await upsertDocument(db, doc({ url: 'https://title.com', title: 'quantum computing', body: 'nothing notable in this body at all' }))
+    await upsertDocument(db, doc({ url: 'https://body.com', title: 'nothing notable', body: 'a passing mention of quantum here' }))
+
+    const hits = search(db, 'quantum')
+    expect(hits[0].url).toBe('https://title.com')
+  })
+
+  it('wraps matches in snippet sentinels', async () => {
+    await upsertDocument(db, doc({ url: 'https://a.com', title: 'x', body: 'the fastidious mongoose sprints' }))
+    const [hit] = search(db, 'mongoose')
+    expect(hit.snippet).toContain('⟦')
+    expect(hit.snippet).toContain('⟧')
+    expect(hit.snippet.toLowerCase()).toContain('mongoose')
+  })
+
+  it('dedups unchanged content and bumps revisit_count', async () => {
+    const d = doc({ url: 'https://a.com/1', body: 'same content' })
+    const first = await upsertDocument(db, d)
+    expect(first.status).toBe('inserted')
+
+    const second = await upsertDocument(db, d)
+    expect(second.status).toBe('skipped')
+    expect(second.id).toBe(first.id)
+    expect(stats(db).docs).toBe(1)
+
+    const revisits = db.selectValue('SELECT revisit_count FROM documents WHERE id=$id', { $id: first.id })
+    expect(Number(revisits)).toBe(2)
+  })
+
+  it('re-indexes when content changes (no duplicate row)', async () => {
+    const url = 'https://a.com/1'
+    await upsertDocument(db, doc({ url, body: 'first version mentions alpha' }))
+    const upd = await upsertDocument(db, doc({ url, body: 'second version mentions beta' }))
+    expect(upd.status).toBe('updated')
+    expect(stats(db).docs).toBe(1)
+
+    // FTS index reflects the new content, not the old.
+    expect(search(db, 'beta')).toHaveLength(1)
+    expect(search(db, 'alpha')).toHaveLength(0)
+  })
+
+  it('treats fragment-only URL differences as the same page', async () => {
+    await upsertDocument(db, doc({ url: 'https://a.com/p?utm_source=x#top', body: 'shared body' }))
+    const again = await upsertDocument(db, doc({ url: 'https://a.com/p#bottom', body: 'shared body' }))
+    expect(again.status).toBe('skipped')
+    expect(stats(db).docs).toBe(1)
+  })
+
+  it('prunes old documents and keeps the FTS index consistent', async () => {
+    const now = 1_700_000_000_000
+    await upsertDocument(db, doc({ url: 'https://old.com', body: 'ancient griffin lore', visitedAt: now - 40 * DAY }))
+    await upsertDocument(db, doc({ url: 'https://new.com', body: 'fresh griffin lore', visitedAt: Date.now() }))
+
+    expect(search(db, 'griffin')).toHaveLength(2)
+    prune(db, 30 * DAY)
+    const hits = search(db, 'griffin')
+    expect(hits).toHaveLength(1)
+    expect(hits[0].url).toBe('https://new.com')
+  })
+
+  it('supports site: and recency filters', async () => {
+    await upsertDocument(db, doc({ url: 'https://a.com/1', title: 'shared term', body: 'shared term', visitedAt: 100 }))
+    await upsertDocument(db, doc({ url: 'https://b.com/2', title: 'shared term', body: 'shared term', visitedAt: 200 }))
+
+    const siteHits = search(db, 'shared', { site: 'a.com' })
+    expect(siteHits).toHaveLength(1)
+    expect(siteHits[0].domain).toBe('a.com')
+
+    const byRecency = search(db, 'shared', { sortByRecency: true })
+    expect(byRecency[0].url).toBe('https://b.com/2') // newest first
+  })
+
+  it('wipe empties the database and the index', async () => {
+    await upsertDocument(db, doc({ url: 'https://a.com', body: 'searchable content' }))
+    expect(stats(db).docs).toBe(1)
+    wipe(db)
+    expect(stats(db).docs).toBe(0)
+    expect(search(db, 'searchable')).toHaveLength(0)
+  })
+})
