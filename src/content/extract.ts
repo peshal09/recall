@@ -15,8 +15,13 @@ export function extractFromDocument(
   doc: Document,
   url: string,
 ): DocumentInput | null {
-  // Readability mutates the DOM it parses, so give it a clone.
-  const clone = doc.cloneNode(true) as Document
+  // Readability mutates what it parses, so give it an independent copy. Build it
+  // via createHTMLDocument + innerHTML rather than doc.cloneNode(true): some
+  // pages inject a custom-elements polyfill that patches Node.cloneNode and
+  // throws (`__CE_registry` on null) when the whole Document node is cloned.
+  // innerHTML also never executes scripts, so it's safe.
+  const clone = doc.implementation.createHTMLDocument('')
+  clone.documentElement.innerHTML = doc.documentElement?.innerHTML ?? ''
   const article = new Readability(clone).parse()
 
   const body = capWords(collapseWhitespace(article?.textContent ?? ''), MAX_WORDS)
