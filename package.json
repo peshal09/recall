@@ -1,0 +1,34 @@
+{
+  "name": "recall",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Local, private, non-AI full-text search of everything you read.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@crxjs/vite-plugin": "^2.7.1",
+    "@types/chrome": "^0.2.2",
+    "@types/react": "^18.3.31",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^4.7.0",
+    "typescript": "^6.0.3",
+    "vite": "^5.4.21",
+    "vitest": "^4.1.9"
+  },
+  "dependencies": {
+    "@mozilla/readability": "^0.6.0",
+    "@sqlite.org/sqlite-wasm": "^3.53.0-build1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "allowScripts": {
+    "esbuild@0.21.5": true,
+    "fsevents@2.3.3": true
+  }
+}
