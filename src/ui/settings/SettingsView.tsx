@@ -3,9 +3,10 @@ import { domainOf } from '../../shared/url'
 import { isPausedNow } from '../../shared/gate'
 import { CATEGORIES } from '../../shared/sensitive-lists'
 import { sendDbRequest } from '../../shared/messages'
-import type { DbStats } from '../../shared/types'
+import type { DbStats, ReadingStats } from '../../shared/types'
 import type { SensitiveCategory, Settings } from '../../shared/settings'
 import { useSettings } from './useSettings'
+import { runBackfill } from './backfill'
 
 const RETENTION_OPTIONS = [
   { days: 7, label: '7 days' },
@@ -143,7 +144,116 @@ export function SettingsView({ onClose }: { onClose: () => void }) {
       </Section>
 
       <StorageSection settings={settings} update={update} />
+      <ForgetSection />
+      <StatsSection />
+      <DataSection />
     </div>
+  )
+}
+
+function ForgetSection() {
+  const [msg, setMsg] = useState('')
+  const forget = async (scope: 'last15' | 'today') => {
+    const res = await sendDbRequest({ type: 'FORGET', scope })
+    if (res.ok) setMsg(`Forgot ${(res.result as { deleted: number }).deleted} page(s).`)
+  }
+  return (
+    <Section title="Forget">
+      <p style={S.note}>Un-record pages Recall already stored.</p>
+      <div style={S.btnRow}>
+        <button style={S.chip} onClick={() => forget('last15')}>
+          Last 15 min
+        </button>
+        <button style={S.chip} onClick={() => forget('today')}>
+          Today
+        </button>
+        {msg && <span style={S.note}>{msg}</span>}
+      </div>
+      <p style={S.note}>
+        Forget a specific page or site from the toolbar popup while you’re on it.
+      </p>
+    </Section>
+  )
+}
+
+function fmtDuration(ms: number): string {
+  const min = Math.round(ms / 60_000)
+  if (min < 60) return `${min} min`
+  const h = Math.floor(min / 60)
+  return `${h}h ${min % 60}m`
+}
+
+function StatsSection() {
+  const [stats, setStats] = useState<ReadingStats | null>(null)
+  useEffect(() => {
+    void sendDbRequest({ type: 'READING_STATS' }).then(
+      (r) => r.ok && setStats(r.result as ReadingStats),
+    )
+  }, [])
+  if (!stats) return null
+  return (
+    <Section title="Reading stats">
+      <p style={S.note}>
+        <strong>{stats.thisWeek}</strong> page{stats.thisWeek === 1 ? '' : 's'} this week ·{' '}
+        <strong>{stats.total}</strong> total · {fmtDuration(stats.totalDwellMs)} of reading
+        tracked
+      </p>
+      {stats.topDomains.length > 0 && (
+        <ul style={S.domainList}>
+          {stats.topDomains.map((d) => (
+            <li key={d.domain} style={S.domainItem}>
+              <span>{d.domain}</span>
+              <span style={S.note}>{d.count}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p style={S.note}>Computed locally. Never sent anywhere.</p>
+    </Section>
+  )
+}
+
+function DataSection() {
+  const [msg, setMsg] = useState('')
+
+  const exportJson = async () => {
+    const res = await sendDbRequest({ type: 'EXPORT' })
+    if (!res.ok) return
+    const blob = new Blob([JSON.stringify(res.result, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `recall-export-${new Date().toISOString().slice(0, 10)}.json`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const backfill = async () => {
+    setMsg('Importing…')
+    try {
+      const { imported, skipped } = await runBackfill()
+      setMsg(`Imported ${imported}, skipped ${skipped}.`)
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : 'Backfill failed')
+    }
+  }
+
+  return (
+    <Section title="Your data">
+      <div style={S.btnRow}>
+        <button style={S.chip} onClick={exportJson}>
+          Export JSON
+        </button>
+        <button style={S.chip} onClick={backfill}>
+          Import bookmarks & history
+        </button>
+      </div>
+      {msg && <p style={S.note}>{msg}</p>}
+      <p style={S.note}>
+        Backfill imports existing bookmarks and recent history (title-only) so
+        search isn’t empty on day one. Requires bookmarks/history permission.
+      </p>
+    </Section>
   )
 }
 

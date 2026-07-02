@@ -7,7 +7,10 @@
 import sqlite3InitModule from '@sqlite.org/sqlite-wasm'
 import {
   createSchema,
+  exportAll,
+  forget,
   prune,
+  readingStats,
   search,
   stats,
   updateEngagement,
@@ -75,6 +78,12 @@ async function handle(request: DbRequest): Promise<DbResponse> {
     }
     case 'PRUNE':
       return { ok: true, result: prune(db, request.olderThanMs) }
+    case 'READING_STATS':
+      return { ok: true, result: readingStats(db) }
+    case 'EXPORT':
+      return { ok: true, result: exportAll(db) }
+    case 'FORGET':
+      return { ok: true, result: await forget(db, request.scope, request.value) }
     case 'WIPE':
       return { ok: true, result: wipe(db) }
     default:

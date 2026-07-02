@@ -9,6 +9,8 @@ import { redact } from '../shared/redact'
 import type {
   DbStats,
   DocumentInput,
+  ForgetScope,
+  ReadingStats,
   SearchFilters,
   SearchResult,
   UpsertResult,
@@ -122,6 +124,7 @@ export function search(
   const rows = db.selectObjects(
     `SELECT d.id, d.url, d.title, d.domain, d.visited_at AS visitedAt,
             d.dwell_ms AS dwellMs, d.revisit_count AS revisits,
+            d.last_scroll_frac AS lastScrollFrac,
             snippet(doc_fts, 1, '⟦', '⟧', '…', 12) AS snippet,
             bm25(doc_fts, 5.0, 1.0) AS score
        FROM doc_fts
@@ -140,6 +143,7 @@ export function search(
     visitedAt: Number(r.visitedAt),
     snippet: String(r.snippet ?? ''),
     score: Number(r.score),
+    lastScrollFrac: Number(r.lastScrollFrac ?? 0),
   }))
 
   if (filters.sortByRecency) return results
@@ -196,6 +200,69 @@ export function prune(db: OoDb, olderThanMs: number): { cutoff: number } {
     bind: { $c: cutoff },
   })
   return { cutoff }
+}
+
+export async function forget(
+  db: OoDb,
+  scope: ForgetScope,
+  value: string | undefined,
+  now = Date.now(),
+): Promise<{ deleted: number }> {
+  let where = ''
+  const bind: Record<string, unknown> = {}
+  if (scope === 'last15') {
+    where = 'visited_at >= $t'
+    bind.$t = now - 15 * 60_000
+  } else if (scope === 'today') {
+    const d = new Date(now)
+    d.setHours(0, 0, 0, 0)
+    where = 'visited_at >= $t'
+    bind.$t = d.getTime()
+  } else if (scope === 'site') {
+    if (!value) return { deleted: 0 }
+    where = '(domain = $d OR domain LIKE $l)'
+    bind.$d = value
+    bind.$l = '%.' + value
+  } else if (scope === 'page') {
+    if (!value) return { deleted: 0 }
+    where = 'url_hash = $h'
+    bind.$h = await sha256Hex(normalizeUrl(value))
+  } else {
+    return { deleted: 0 }
+  }
+  const deleted = Number(
+    db.selectValue(`SELECT COUNT(*) FROM documents WHERE ${where}`, bind) ?? 0,
+  )
+  db.exec({ sql: `DELETE FROM documents WHERE ${where}`, bind })
+  return { deleted }
+}
+
+export function exportAll(db: OoDb): Array<Record<string, unknown>> {
+  return db.selectObjects(
+    `SELECT url, title, domain, visited_at AS visitedAt, word_count AS wordCount,
+            dwell_ms AS dwellMs, revisit_count AS revisitCount,
+            last_scroll_frac AS lastScrollFrac, source, body
+       FROM documents ORDER BY visited_at DESC`,
+  )
+}
+
+export function readingStats(db: OoDb, now = Date.now()): ReadingStats {
+  const total = Number(db.selectValue('SELECT COUNT(*) FROM documents') ?? 0)
+  const thisWeek = Number(
+    db.selectValue('SELECT COUNT(*) FROM documents WHERE visited_at >= $t', {
+      $t: now - 7 * 86_400_000,
+    }) ?? 0,
+  )
+  const totalDwellMs = Number(
+    db.selectValue('SELECT COALESCE(SUM(dwell_ms),0) FROM documents') ?? 0,
+  )
+  const topDomains = db
+    .selectObjects(
+      `SELECT domain, COUNT(*) AS count FROM documents
+        GROUP BY domain ORDER BY count DESC LIMIT 5`,
+    )
+    .map((r) => ({ domain: String(r.domain ?? ''), count: Number(r.count) }))
+  return { total, thisWeek, totalDwellMs, topDomains }
 }
 
 export function wipe(db: OoDb): { ok: true } {

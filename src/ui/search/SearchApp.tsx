@@ -158,21 +158,28 @@ function FilterChips({ filters }: { filters: { site?: string; since?: number; un
   )
 }
 
-// Popup quick actions: pause everything, or block the current site.
+// Popup quick actions: pause, block the current site, or forget the current page.
 function QuickBar() {
   const { settings, update } = useSettings()
-  const [domain, setDomain] = useState('')
+  const [tabUrl, setTabUrl] = useState('')
+  const [note, setNote] = useState('')
 
   useEffect(() => {
     chrome.tabs
       .query({ active: true, currentWindow: true })
-      .then(([t]) => t?.url && setDomain(domainOf(t.url)))
+      .then(([t]) => t?.url && setTabUrl(t.url))
       .catch(() => {})
   }, [])
 
   if (!settings) return null
   const paused = isPausedNow(settings, Date.now())
+  const domain = tabUrl ? domainOf(tabUrl) : ''
   const blocked = !!domain && settings.blocklist.includes(domain)
+
+  const forgetPage = async () => {
+    const res = await sendDbRequest({ type: 'FORGET', scope: 'page', value: tabUrl })
+    if (res.ok) setNote(`Forgot this page (${(res.result as { deleted: number }).deleted}).`)
+  }
 
   return (
     <div style={S.quickBar}>
@@ -193,6 +200,12 @@ function QuickBar() {
           {blocked ? `Unblock ${domain}` : `Never index ${domain}`}
         </button>
       )}
+      {tabUrl && (
+        <button style={S.quickBtn} onClick={forgetPage}>
+          Forget this page
+        </button>
+      )}
+      {note && <span style={S.count}>{note}</span>}
     </div>
   )
 }

@@ -3,7 +3,9 @@
 // write (defense-in-depth alongside the content-script check).
 
 import type { DbRequest, DbResponse, RuntimeMessage } from '../shared/messages'
+import type { SearchResult } from '../shared/types'
 import { getSettings, onSettingsChanged } from '../shared/settings'
+import { setPendingQuery } from '../shared/handoff'
 import { refreshGlobalBadge } from './badge'
 import { shouldIndex } from '../shared/gate'
 
@@ -129,3 +131,64 @@ chrome.runtime.onInstalled.addListener(init)
 chrome.runtime.onStartup.addListener(init)
 init()
 onSettingsChanged(() => void refreshGlobalBadge())
+
+// --- Habit layer: omnibox, hotkey, context menu ----------------------------
+async function openPanelForCurrentWindow(): Promise<void> {
+  const win = await chrome.windows.getCurrent()
+  if (win.id != null) await chrome.sidePanel.open({ windowId: win.id })
+}
+
+function xmlEscape(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+// Address-bar keyword: type "r " then a query for inline Recall results.
+chrome.omnibox?.setDefaultSuggestion({
+  description: 'Search Recall — your privately indexed reading',
+})
+chrome.omnibox?.onInputChanged.addListener((text, suggest) => {
+  const q = text.trim()
+  if (!q) return
+  void forwardToWorker({ type: 'SEARCH', query: q }).then((res) => {
+    if (!res.ok) return
+    const hits = res.result as SearchResult[]
+    suggest(
+      hits.slice(0, 6).map((h) => ({
+        content: h.url,
+        description: xmlEscape(`${h.title || h.url}  —  ${h.domain}`),
+      })),
+    )
+  })
+})
+chrome.omnibox?.onInputEntered.addListener((text) => {
+  if (/^https?:\/\//.test(text)) {
+    void chrome.tabs.update({ url: text })
+  } else {
+    void setPendingQuery(text).then(openPanelForCurrentWindow)
+  }
+})
+
+// Global hotkey → open the side panel.
+chrome.commands?.onCommand.addListener((cmd) => {
+  if (cmd === 'open-recall') void openPanelForCurrentWindow()
+})
+
+// Right-click selection → search Recall for it.
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: 'recall-search',
+      title: 'Search Recall for “%s”',
+      contexts: ['selection'],
+    })
+  })
+})
+chrome.contextMenus?.onClicked.addListener((info) => {
+  if (info.menuItemId === 'recall-search' && info.selectionText) {
+    void setPendingQuery(info.selectionText).then(openPanelForCurrentWindow)
+  }
+})

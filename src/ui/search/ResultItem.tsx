@@ -1,10 +1,14 @@
 import { relativeTime } from '../../shared/time'
+import { setResumeTarget } from '../../shared/resume'
 import { highlightSnippet } from './highlight'
 import type { SearchResult } from '../../shared/types'
 
 export function ResultItem({ r }: { r: SearchResult }) {
-  const open = (e: React.MouseEvent) => {
+  const open = async (e: React.MouseEvent) => {
     e.preventDefault()
+    // Resume where you left off: if we tracked a meaningful scroll depth, ask the
+    // opened page to scroll back there.
+    if (r.lastScrollFrac > 0.05) await setResumeTarget(r.url, r.lastScrollFrac)
     void chrome.tabs.create({ url: r.url })
   }
   return (

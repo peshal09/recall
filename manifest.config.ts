@@ -30,7 +30,16 @@ export default defineManifest({
     service_worker: 'src/background/service-worker.ts',
     type: 'module',
   },
-  permissions: ['storage', 'alarms', 'offscreen', 'sidePanel', 'activeTab'],
+  permissions: ['storage', 'alarms', 'offscreen', 'sidePanel', 'activeTab', 'contextMenus'],
+  // Requested only if the user turns on day-one backfill.
+  optional_permissions: ['bookmarks', 'history'],
+  omnibox: { keyword: 'r' },
+  commands: {
+    'open-recall': {
+      suggested_key: { default: 'Ctrl+Shift+K', mac: 'Command+Shift+K' },
+      description: 'Open Recall search',
+    },
+  },
   // The one broad ask: read page text locally to index it for search. Runs on
   // the top frame at idle; extraction + gating happen in the content script.
   content_scripts: [

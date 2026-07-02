@@ -2,7 +2,10 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import sqlite3InitModule from '@sqlite.org/sqlite-wasm'
 import {
   createSchema,
+  exportAll,
+  forget,
   prune,
+  readingStats,
   search,
   stats,
   updateEngagement,
@@ -176,6 +179,43 @@ describe('M1 database engine', () => {
     })!
     expect(Number(row.dwell_ms)).toBe(12_000)
     expect(Number(row.last_scroll_frac)).toBeCloseTo(0.4)
+  })
+
+  it('forget removes by time window, site, and page (FTS stays consistent)', async () => {
+    const now = 1_700_000_000_000
+    await upsertDocument(db, doc({ url: 'https://a.com/1', body: 'alpha content here', visitedAt: now - 5 * 60_000 }))
+    await upsertDocument(db, doc({ url: 'https://a.com/2', body: 'beta content here', visitedAt: now - 2 * 3_600_000 }))
+    await upsertDocument(db, doc({ url: 'https://b.com/3', body: 'gamma content here', visitedAt: now - 2 * 3_600_000 }))
+
+    // Forget last 15 min → only a.com/1.
+    expect((await forget(db, 'last15', undefined, now)).deleted).toBe(1)
+    expect(search(db, 'alpha')).toHaveLength(0)
+    expect(search(db, 'beta')).toHaveLength(1)
+
+    // Forget a whole site.
+    expect((await forget(db, 'site', 'a.com', now)).deleted).toBe(1)
+    expect(stats(db).docs).toBe(1)
+
+    // Forget a specific page (url-normalized).
+    expect((await forget(db, 'page', 'https://b.com/3#frag', now)).deleted).toBe(1)
+    expect(stats(db).docs).toBe(0)
+  })
+
+  it('exportAll returns every stored doc; readingStats summarizes', async () => {
+    const now = 1_700_000_000_000
+    await upsertDocument(db, doc({ url: 'https://a.com/1', body: 'x content here', visitedAt: now - 1_000 }))
+    await upsertDocument(db, doc({ url: 'https://a.com/2', body: 'y content here', visitedAt: now - 10 * 86_400_000 }))
+    await updateEngagement(db, 'https://a.com/1', 120_000, 0.5)
+
+    const dump = exportAll(db)
+    expect(dump).toHaveLength(2)
+    expect(dump[0]).toHaveProperty('url')
+
+    const rs = readingStats(db, now)
+    expect(rs.total).toBe(2)
+    expect(rs.thisWeek).toBe(1) // the 10-day-old one is outside the week
+    expect(rs.totalDwellMs).toBe(120_000)
+    expect(rs.topDomains[0]).toEqual({ domain: 'a.com', count: 2 })
   })
 
   it('wipe empties the database and the index', async () => {

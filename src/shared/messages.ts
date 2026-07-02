@@ -1,6 +1,7 @@
 import type {
   DbStats,
   DocumentInput,
+  ForgetScope,
   SearchFilters,
   SearchResult,
   UpsertResult,
@@ -19,6 +20,9 @@ export type DbRequest =
   | { type: 'UPDATE_ENGAGEMENT'; url: string; dwellMs: number; scrollFrac: number }
   | { type: 'PRUNE'; olderThanMs: number }
   | { type: 'STATS' }
+  | { type: 'READING_STATS' }
+  | { type: 'EXPORT' }
+  | { type: 'FORGET'; scope: ForgetScope; value?: string }
   | { type: 'WIPE' }
 
 export type DbResult =

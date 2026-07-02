@@ -8,7 +8,21 @@ import { trackEngagement } from './engagement'
 import { sendIndexPage, sendStatus } from '../shared/messages'
 import { getSettings } from '../shared/settings'
 import { shouldIndex } from '../shared/gate'
+import { takeResumeFor } from '../shared/resume'
 import type { DocumentInput } from '../shared/types'
+
+// "Resume where you left off": if this page was just opened from a Recall result
+// with a saved scroll position, scroll there.
+async function maybeResume(): Promise<void> {
+  try {
+    const frac = await takeResumeFor(location.href)
+    if (frac == null) return
+    const top = frac * document.documentElement.scrollHeight
+    window.scrollTo({ top, behavior: 'smooth' })
+  } catch {
+    /* ignore */
+  }
+}
 
 /** Strongest, site-agnostic sensitivity signal: a login/checkout field. */
 function hasSensitiveField(): boolean {
@@ -102,5 +116,6 @@ function installSpaHandler(): void {
 }
 
 console.log('[recall] content script loaded:', location.href)
+void maybeResume()
 installSpaHandler()
 void run()

@@ -30,6 +30,14 @@ npm test           # vitest (pure-logic unit tests)
 
 ## Status
 
-- **M0** Scaffold ✅
-- **M1** SQLite/FTS5/OPFS engine in the offscreen worker ✅
-- M2+ per the build plan.
+All milestones **M0–M7** implemented (see `Recall-Build-Plan.md` for the per-milestone
+breakdown and `Recall-Build-Plan.md` for the full design):
+
+- **M0** Scaffold · **M1** SQLite/FTS5/OPFS engine · **M2** Readability extraction
+- **M3** Side-panel + popup search · **M4** Privacy gate, auto-pause, redaction
+- **M5** Retention, storage meter, engagement ranking · **M6** Filters, eval, icons
+- **M7** Omnibox, hotkey, context menu, resume, forget, export, stats, backfill
+
+61 unit/integration tests (incl. a relevance eval at 100% top-1/top-3 on fixtures).
+Remaining before store submission: screenshots, demo video, and final icon art
+(see `STORE.md`).

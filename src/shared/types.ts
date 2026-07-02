@@ -30,7 +30,17 @@ export interface SearchResult {
   visitedAt: number
   snippet: string
   score: number // bm25(): lower is a better match
+  lastScrollFrac: number // for "resume where you left off"
 }
+
+export interface ReadingStats {
+  total: number
+  thisWeek: number
+  totalDwellMs: number
+  topDomains: Array<{ domain: string; count: number }>
+}
+
+export type ForgetScope = 'last15' | 'today' | 'site' | 'page'
 
 export interface UpsertResult {
   status: 'inserted' | 'updated' | 'skipped'
