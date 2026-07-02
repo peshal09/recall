@@ -10,7 +10,7 @@ hosted inside an **offscreen document**. Ranking is FTS5's built-in `bm25()`;
 snippets via `snippet()`.
 
 See [`Recall-Build-Plan.md`](./Recall-Build-Plan.md) for the full design and
-milestone plan, and [`Recall-Build-Plan.md`](./Recall-Build-Plan.md) for the working rules.
+milestone plan.
 
 ## Develop
 
@@ -30,8 +30,8 @@ npm test           # vitest (pure-logic unit tests)
 
 ## Status
 
-All milestones **M0–M7** implemented (see `Recall-Build-Plan.md` for the per-milestone
-breakdown and `Recall-Build-Plan.md` for the full design):
+All milestones **M0–M7** implemented (see `Recall-Build-Plan.md` for the full
+design and milestone breakdown):
 
 - **M0** Scaffold · **M1** SQLite/FTS5/OPFS engine · **M2** Readability extraction
 - **M3** Side-panel + popup search · **M4** Privacy gate, auto-pause, redaction
