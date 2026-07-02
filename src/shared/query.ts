@@ -7,7 +7,7 @@
 export function toFtsQuery(input: string): string {
   const tokens = input.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
   if (tokens.length === 0) return ''
-  return tokens
-    .map((t, i) => (i === tokens.length - 1 ? `"${t}"*` : `"${t}"`))
-    .join(' ')
+  // Prefix-match every token: as-you-type friendly and tolerant of morphology
+  // (e.g. "constraint" matches "constraints"). Quoting keeps FTS operators literal.
+  return tokens.map((t) => `"${t}"*`).join(' ')
 }

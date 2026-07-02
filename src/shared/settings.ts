@@ -11,6 +11,7 @@ export interface Settings {
   sensitiveCategories: Record<SensitiveCategory, boolean>
   redactEmails: boolean // also scrub email addresses (off by default)
   retentionDays: number // delete docs older than this; 0 = keep forever
+  onboarded: boolean // first-run explainer dismissed
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -27,6 +28,7 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   redactEmails: false,
   retentionDays: 30,
+  onboarded: false,
 }
 
 const KEY = 'settings'

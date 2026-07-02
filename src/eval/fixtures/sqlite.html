@@ -1,0 +1,12 @@
+<!doctype html>
+<html><head><title>Full-Text Search with SQLite FTS5</title></head>
+<body>
+<nav>docs · download · login</nav>
+<article>
+<h1>Full-Text Search with SQLite FTS5</h1>
+<p>FTS5 is a virtual table module that provides full-text search capabilities to SQLite databases. It tokenizes documents and builds an inverted index so that queries matching individual words or phrases run efficiently over large collections of text.</p>
+<p>Relevance ranking in FTS5 is provided by the built-in bm25 function, an implementation of the Okapi BM25 algorithm. Applications can assign per-column weights so that, for example, a match in the title counts more heavily than a match in the body. The snippet function returns a fragment of matching text with the query terms highlighted.</p>
+<p>External-content tables let the index live separately from the human readable text, avoiding a second copy of every document. Triggers keep the inverted index synchronized with the content table on insert, update, and delete. Combined with prefix queries and phrase matching, FTS5 offers a compact, dependency-free search engine.</p>
+</article>
+<footer>links</footer>
+</body></html>

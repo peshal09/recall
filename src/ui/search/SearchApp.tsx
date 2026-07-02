@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { sendDbRequest } from '../../shared/messages'
 import { domainOf } from '../../shared/url'
 import { isPausedNow } from '../../shared/gate'
+import { getPendingQuery } from '../../shared/handoff'
 import type { DbStats } from '../../shared/types'
 import { useSettings } from '../settings/useSettings'
 import { SettingsView } from '../settings/SettingsView'
@@ -12,7 +13,8 @@ import { SEED_DOCS } from './devSeed'
 type Variant = 'panel' | 'popup'
 
 export function SearchApp({ variant }: { variant: Variant }) {
-  const { query, setQuery, results, state, error } = useSearch()
+  const { query, setQuery, recency, setRecency, results, state, error, filters } = useSearch()
+  const { settings, update } = useSettings()
   const [stats, setStats] = useState<DbStats | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -27,10 +29,25 @@ export function SearchApp({ variant }: { variant: Variant }) {
     void refreshStats()
   }, [refreshStats, showSettings])
 
+  // Pick up a query handed off from the omnibox / context menu / hotkey.
+  useEffect(() => {
+    void getPendingQuery().then((q) => q && setQuery(q))
+  }, [setQuery])
+
   const openPanel = async () => {
     const win = await chrome.windows.getCurrent()
     if (win.id != null) await chrome.sidePanel.open({ windowId: win.id })
     window.close()
+  }
+
+  const paused = !!settings && isPausedNow(settings, Date.now())
+
+  if (settings && !settings.onboarded) {
+    return (
+      <div style={{ ...styleVars, ...S.root, width: variant === 'popup' ? 380 : '100%' }}>
+        <Onboarding onDone={() => update({ onboarded: true })} />
+      </div>
+    )
   }
 
   return (
@@ -50,15 +67,20 @@ export function SearchApp({ variant }: { variant: Variant }) {
               Open panel ↗
             </button>
           )}
-          <button
-            style={S.icon}
-            onClick={() => setShowSettings((v) => !v)}
-            title="Settings"
-          >
+          <button style={S.icon} onClick={() => setShowSettings((v) => !v)} title="Settings">
             ⚙
           </button>
         </div>
       </header>
+
+      {paused && (
+        <div style={S.pausedBanner}>
+          <span>Indexing paused</span>
+          <button style={S.linkBtn} onClick={() => update({ paused: false, pausedUntil: 0 })}>
+            Resume
+          </button>
+        </div>
+      )}
 
       {showSettings ? (
         <SettingsView onClose={() => setShowSettings(false)} />
@@ -76,13 +98,18 @@ export function SearchApp({ variant }: { variant: Variant }) {
             spellCheck={false}
           />
 
-          <Body
-            query={query}
-            state={state}
-            error={error}
-            count={results.length}
-            empty={stats?.docs === 0}
-          >
+          <div style={S.controls}>
+            <FilterChips filters={filters} />
+            <button
+              style={{ ...S.sortBtn, ...(recency ? S.sortBtnOn : {}) }}
+              onClick={() => setRecency((v) => !v)}
+              title="Toggle sort order"
+            >
+              {recency ? 'Recent first' : 'Best match'}
+            </button>
+          </div>
+
+          <Body query={query} state={state} error={error} count={results.length} empty={stats?.docs === 0}>
             <ul style={S.list}>
               {results.map((r) => (
                 <ResultItem key={r.id} r={r} />
@@ -93,6 +120,40 @@ export function SearchApp({ variant }: { variant: Variant }) {
           {variant === 'panel' && <DevPanel onChange={refreshStats} />}
         </>
       )}
+    </div>
+  )
+}
+
+function Onboarding({ onDone }: { onDone: () => void }) {
+  return (
+    <div style={S.onboard}>
+      <div style={S.logo}>Recall</div>
+      <p style={S.onboardLead}>Private, local search of everything you read.</p>
+      <ul style={S.onboardList}>
+        <li>Recall reads page text to index it <strong>locally</strong>. Nothing is ever sent anywhere.</li>
+        <li>Login, banking, and password pages are never indexed. Incognito is ignored.</li>
+        <li>Search the pages you’ve read from the toolbar or the side panel.</li>
+      </ul>
+      <button style={S.primaryBtn} onClick={onDone}>
+        Got it
+      </button>
+    </div>
+  )
+}
+
+function FilterChips({ filters }: { filters: { site?: string; since?: number; until?: number } }) {
+  const chips: string[] = []
+  if (filters.site) chips.push(`site:${filters.site}`)
+  if (filters.since) chips.push(`after ${new Date(filters.since).toLocaleDateString()}`)
+  if (filters.until) chips.push(`before ${new Date(filters.until).toLocaleDateString()}`)
+  if (chips.length === 0) return <div />
+  return (
+    <div style={S.chipRow}>
+      {chips.map((c) => (
+        <span key={c} style={S.filterChip}>
+          {c}
+        </span>
+      ))}
     </div>
   )
 }
@@ -115,10 +176,7 @@ function QuickBar() {
 
   return (
     <div style={S.quickBar}>
-      <button
-        style={S.quickBtn}
-        onClick={() => update({ paused: !settings.paused, pausedUntil: 0 })}
-      >
+      <button style={S.quickBtn} onClick={() => update({ paused: !settings.paused, pausedUntil: 0 })}>
         {paused ? '▶ Resume' : '⏸ Pause all'}
       </button>
       {domain && (
@@ -158,8 +216,7 @@ function Body(props: {
       </Placeholder>
     )
   }
-  if (state === 'done' && count === 0)
-    return <Placeholder>No matches for “{query.trim()}”.</Placeholder>
+  if (state === 'done' && count === 0) return <Placeholder>No matches for “{query.trim()}”.</Placeholder>
   return <>{children}</>
 }
 
@@ -224,6 +281,11 @@ const S: Record<string, React.CSSProperties> = {
   headerActions: { display: 'flex', gap: 10, alignItems: 'center' },
   linkBtn: { fontSize: 12, color: 'var(--rc-accent)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 },
   icon: { fontSize: 15, background: 'none', border: 'none', cursor: 'pointer', lineHeight: 1, padding: 0 },
+  pausedBanner: {
+    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+    background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412',
+    fontSize: 12, padding: '6px 10px', borderRadius: 6, marginBottom: 10,
+  },
   quickBar: { display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap' },
   quickBtn: {
     fontSize: 11.5, padding: '5px 8px', border: '1px solid var(--rc-border)',
@@ -235,8 +297,17 @@ const S: Record<string, React.CSSProperties> = {
     border: '1px solid var(--rc-border)', borderRadius: 8, outline: 'none',
     background: 'var(--rc-bg)', color: 'var(--rc-text)',
   },
+  controls: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, margin: '8px 0 0', minHeight: 22 },
+  chipRow: { display: 'flex', gap: 6, flexWrap: 'wrap' },
+  filterChip: { fontSize: 11, color: 'var(--rc-text2)', background: 'var(--rc-chip)', padding: '2px 7px', borderRadius: 10 },
+  sortBtn: { fontSize: 11.5, color: 'var(--rc-dim)', background: 'none', border: '1px solid var(--rc-border)', borderRadius: 6, padding: '3px 8px', cursor: 'pointer', whiteSpace: 'nowrap' },
+  sortBtnOn: { color: 'var(--rc-accent)', borderColor: 'var(--rc-accent)' },
   list: { listStyle: 'none', margin: '8px 0 0', padding: 0 },
   placeholder: { padding: '28px 6px', fontSize: 13, color: 'var(--rc-dim)', lineHeight: 1.5, textAlign: 'center' },
+  onboard: { padding: '6px 4px' },
+  onboardLead: { fontSize: 13, color: 'var(--rc-text2)', margin: '6px 0 12px' },
+  onboardList: { fontSize: 13, color: 'var(--rc-text2)', lineHeight: 1.5, paddingLeft: 18, margin: '0 0 16px' },
+  primaryBtn: { fontSize: 14, fontWeight: 600, color: '#fff', background: 'var(--rc-accent)', border: 'none', borderRadius: 8, padding: '9px 16px', cursor: 'pointer', width: '100%' },
   dev: { marginTop: 14, borderTop: '1px solid var(--rc-border)', paddingTop: 8 },
   devSummary: { fontSize: 11, color: 'var(--rc-dim)', cursor: 'pointer' },
   devBody: { display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' },

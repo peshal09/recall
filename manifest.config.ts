@@ -9,9 +9,19 @@ export default defineManifest({
   version: pkg.version,
   description:
     'Local, private, non-AI full-text search of everything you read. Nothing ever leaves your machine.',
+  icons: {
+    16: 'icons/icon16.png',
+    32: 'icons/icon32.png',
+    48: 'icons/icon48.png',
+    128: 'icons/icon128.png',
+  },
   action: {
     default_popup: 'src/ui/popup.html',
     default_title: 'Recall',
+    default_icon: {
+      16: 'icons/icon16.png',
+      32: 'icons/icon32.png',
+    },
   },
   side_panel: {
     default_path: 'src/ui/sidepanel.html',

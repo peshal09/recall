@@ -103,8 +103,10 @@ export function search(
   const where = ['doc_fts MATCH $q']
   const bind: Record<string, unknown> = { $q: ftsQuery }
   if (filters.site) {
-    where.push('d.domain = $site')
+    // Match the exact domain or any subdomain of it.
+    where.push('(d.domain = $site OR d.domain LIKE $siteLike)')
     bind.$site = filters.site
+    bind.$siteLike = '%.' + filters.site
   }
   if (filters.since) {
     where.push('d.visited_at >= $since')
