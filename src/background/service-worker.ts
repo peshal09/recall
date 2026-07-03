@@ -138,7 +138,7 @@ onSettingsChanged(() => void refreshGlobalBadge())
 // already have (from the event's tab); openPanelForCurrentWindow is the
 // best-effort fallback for events that don't carry one (omnibox).
 function openPanelForWindow(windowId: number | undefined): void {
-  if (windowId != null) void chrome.sidePanel.open({ windowId })
+  if (windowId != null) void chrome.sidePanel?.open?.({ windowId })
 }
 function openPanelForCurrentWindow(): void {
   void chrome.windows.getCurrent().then((w) => openPanelForWindow(w.id))

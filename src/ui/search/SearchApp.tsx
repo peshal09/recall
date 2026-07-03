@@ -44,7 +44,7 @@ export function SearchApp({ variant }: { variant: Variant }) {
   }, [])
 
   const openPanel = () => {
-    if (winId != null) void chrome.sidePanel.open({ windowId: winId })
+    if (winId != null) void chrome.sidePanel?.open?.({ windowId: winId })
     window.close()
   }
 
