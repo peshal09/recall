@@ -17,3 +17,20 @@ export async function getPendingQuery(): Promise<string | null> {
   if (q) await chrome.storage.session.remove(QUERY_KEY)
   return q ?? null
 }
+
+/** Subscribe to pending queries written while the UI is already open. Returns an
+ *  unsubscribe fn. Clears the key after delivering. */
+export function onPendingQuery(cb: (query: string) => void): () => void {
+  const listener = (
+    changes: Record<string, chrome.storage.StorageChange>,
+    area: string,
+  ) => {
+    const q = changes[QUERY_KEY]?.newValue as string | undefined
+    if (area === 'session' && q) {
+      cb(q)
+      void chrome.storage.session.remove(QUERY_KEY)
+    }
+  }
+  chrome.storage.onChanged.addListener(listener)
+  return () => chrome.storage.onChanged.removeListener(listener)
+}

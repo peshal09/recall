@@ -133,9 +133,15 @@ init()
 onSettingsChanged(() => void refreshGlobalBadge())
 
 // --- Habit layer: omnibox, hotkey, context menu ----------------------------
-async function openPanelForCurrentWindow(): Promise<void> {
-  const win = await chrome.windows.getCurrent()
-  if (win.id != null) await chrome.sidePanel.open({ windowId: win.id })
+// chrome.sidePanel.open() must be called synchronously within a user gesture —
+// no awaits before it, or the gesture is lost. Callers pass a windowId they
+// already have (from the event's tab); openPanelForCurrentWindow is the
+// best-effort fallback for events that don't carry one (omnibox).
+function openPanelForWindow(windowId: number | undefined): void {
+  if (windowId != null) void chrome.sidePanel.open({ windowId })
+}
+function openPanelForCurrentWindow(): void {
+  void chrome.windows.getCurrent().then((w) => openPanelForWindow(w.id))
 }
 
 function xmlEscape(s: string): string {
@@ -168,13 +174,19 @@ chrome.omnibox?.onInputEntered.addListener((text) => {
   if (/^https?:\/\//.test(text)) {
     void chrome.tabs.update({ url: text })
   } else {
-    void setPendingQuery(text).then(openPanelForCurrentWindow)
+    // No window in this event; queue the query and best-effort open. The panel
+    // picks up the query via a storage-change subscription whether or not it was
+    // already open.
+    void setPendingQuery(text)
+    openPanelForCurrentWindow()
   }
 })
 
-// Global hotkey → open the side panel.
-chrome.commands?.onCommand.addListener((cmd) => {
-  if (cmd === 'open-recall') void openPanelForCurrentWindow()
+// Global hotkey → open the side panel (open synchronously with the event's tab).
+chrome.commands?.onCommand.addListener((cmd, tab) => {
+  if (cmd !== 'open-recall') return
+  if (tab?.windowId != null) openPanelForWindow(tab.windowId)
+  else openPanelForCurrentWindow()
 })
 
 // Right-click selection → search Recall for it.
@@ -187,8 +199,9 @@ chrome.runtime.onInstalled.addListener(() => {
     })
   })
 })
-chrome.contextMenus?.onClicked.addListener((info) => {
+chrome.contextMenus?.onClicked.addListener((info, tab) => {
   if (info.menuItemId === 'recall-search' && info.selectionText) {
-    void setPendingQuery(info.selectionText).then(openPanelForCurrentWindow)
+    openPanelForWindow(tab?.windowId) // sync open within the gesture
+    void setPendingQuery(info.selectionText) // panel reads it via storage change
   }
 })

@@ -52,8 +52,9 @@ export async function upsertDocument(
 
   if (existing) {
     const id = Number(existing.id)
-    if (existing.content_hash === contentHash) {
-      // Same content — just record the revisit.
+    // Same content, or an empty-body upsert (e.g. bookmark/history backfill) that
+    // must not clobber real page text already indexed — just record the revisit.
+    if (existing.content_hash === contentHash || body === '') {
       db.exec({
         sql: 'UPDATE documents SET visited_at=$v, revisit_count=revisit_count+1 WHERE id=$id',
         bind: { $v: visitedAt, $id: id },

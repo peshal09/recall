@@ -218,6 +218,18 @@ describe('M1 database engine', () => {
     expect(rs.topDomains[0]).toEqual({ domain: 'a.com', count: 2 })
   })
 
+  it('an empty-body upsert (backfill) never clobbers existing indexed text', async () => {
+    const url = 'https://a.com/article'
+    await upsertDocument(db, doc({ url, title: 'Real', body: 'the searchable article body about otters' }))
+    // Backfill later hits the same URL with only a title, empty body.
+    const res = await upsertDocument(db, doc({ url, title: 'Bookmark', body: '' }))
+    expect(res.status).toBe('skipped')
+    // The real content is still searchable.
+    expect(search(db, 'otters')).toHaveLength(1)
+    const body = String(db.selectValue('SELECT body FROM documents WHERE url=$u', { $u: url }))
+    expect(body).toContain('otters')
+  })
+
   it('wipe empties the database and the index', async () => {
     await upsertDocument(db, doc({ url: 'https://a.com', body: 'searchable content' }))
     expect(stats(db).docs).toBe(1)

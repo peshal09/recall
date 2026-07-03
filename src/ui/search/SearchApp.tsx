@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { sendDbRequest } from '../../shared/messages'
 import { domainOf } from '../../shared/url'
 import { isPausedNow } from '../../shared/gate'
-import { getPendingQuery } from '../../shared/handoff'
+import { getPendingQuery, onPendingQuery } from '../../shared/handoff'
 import type { DbStats } from '../../shared/types'
 import { useSettings } from '../settings/useSettings'
 import { SettingsView } from '../settings/SettingsView'
@@ -17,6 +17,7 @@ export function SearchApp({ variant }: { variant: Variant }) {
   const { settings, update } = useSettings()
   const [stats, setStats] = useState<DbStats | null>(null)
   const [showSettings, setShowSettings] = useState(false)
+  const [winId, setWinId] = useState<number | undefined>()
   const inputRef = useRef<HTMLInputElement>(null)
 
   const refreshStats = useCallback(async () => {
@@ -29,14 +30,21 @@ export function SearchApp({ variant }: { variant: Variant }) {
     void refreshStats()
   }, [refreshStats, showSettings])
 
-  // Pick up a query handed off from the omnibox / context menu / hotkey.
+  // Pick up a query handed off from the omnibox / context menu / hotkey — both
+  // one already queued before we opened, and any that arrive while we're open.
   useEffect(() => {
     void getPendingQuery().then((q) => q && setQuery(q))
+    return onPendingQuery((q) => setQuery(q))
   }, [setQuery])
 
-  const openPanel = async () => {
-    const win = await chrome.windows.getCurrent()
-    if (win.id != null) await chrome.sidePanel.open({ windowId: win.id })
+  // Prefetch the window id so opening the side panel stays synchronous within
+  // the click gesture (sidePanel.open can't be called after an await).
+  useEffect(() => {
+    void chrome.windows.getCurrent().then((w) => setWinId(w.id))
+  }, [])
+
+  const openPanel = () => {
+    if (winId != null) void chrome.sidePanel.open({ windowId: winId })
     window.close()
   }
 
