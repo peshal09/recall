@@ -269,6 +269,17 @@ function StorageSection({
     sendDbRequest({ type: 'STATS' }).then((r) => r.ok && setStats(r.result as DbStats))
   useEffect(() => {
     void load()
+    // The side panel persists while the user keeps browsing, so refetch the count
+    // whenever this view regains focus/visibility (the popup remounts on open).
+    const onActive = () => {
+      if (document.visibilityState === 'visible') void load()
+    }
+    window.addEventListener('focus', onActive)
+    document.addEventListener('visibilitychange', onActive)
+    return () => {
+      window.removeEventListener('focus', onActive)
+      document.removeEventListener('visibilitychange', onActive)
+    }
   }, [])
 
   const wipe = async () => {

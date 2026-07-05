@@ -1,8 +1,9 @@
 import { defineManifest } from '@crxjs/vite-plugin'
 import pkg from './package.json'
 
-// MV3 manifest. Permissions kept minimal for M1: no host/content-script access yet
-// (that arrives in M2). offscreen is required to host the SQLite/OPFS worker.
+// MV3 manifest. Permissions kept minimal and purpose-scoped; the one broad ask
+// (host/content-script access) is used only to read page text locally for the
+// index. offscreen is required to host the SQLite/OPFS worker.
 export default defineManifest({
   manifest_version: 3,
   name: 'Recall',
